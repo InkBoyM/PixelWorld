@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>PixelWorld</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    #map { height: 100%; }
+    #controls {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 10px;
+      border-radius: 8px;
+      box-shadow: 0 0 5px rgba(0,0,0,0.3);
+      font-family: sans-serif;
+      z-index: 1000;
+    }
+    #controls input, #controls button {
+      margin-top: 5px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+  </style>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+</head>
+<body>
+
+<div id="map"></div>
+<div id="controls">
+  <input type="color" id="colorPicker" value="#FF0000"><br>
+  <button id="pencilBtn">✏️️ Pencil</button>
+  <button id="eraserBtn"> 💀Eraser</button>
+  <input type="text" id="searchInput" placeholder="Search a placce then hit go to go">
+  <button id="searchBtn">🗺️ Go</button>
+</div>
+
+<script type="module">
+  // heres my stuff you should not see :)
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
+  import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyAK8vmG7otqNzBwOjZchmk4rlyqPbv99sg",
+    authDomain: "pixelart-6b1a6.firebaseapp.com",
+    projectId: "pixelart-6b1a6",
+    storageBucket: "pixelart-6b1a6.firebasestorage.app",
+    messagingSenderId: "1045154065670",
+    appId: "1:1045154065670:web:96365b8aaf4b7078e8c287",
+    measurementId: "G-67XRS5CDEM"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  // stuff for the map
+  import "https://unpkg.com/leaflet/dist/leaflet.js";
+
+  const map = L.map('map').setView([0, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  let currentColor = "#FF0000";
+  let currentMode = "pencil"; // or "eraser"
+  const drawnPixels = {};
+
+  // stuff for colours and other stuff
+  document.getElementById("colorPicker").addEventListener("input", (e) => currentColor = e.target.value);
+  document.getElementById("pencilBtn").addEventListener("click", () => currentMode = "pencil");
+  document.getElementById("eraserBtn").addEventListener("click", () => currentMode = "eraser");
+
+  // searching stuff
+  document.getElementById("searchBtn").addEventListener("click", async () => {
+    const queryStr = document.getElementById("searchInput").value;
+    if (!queryStr) return;
+
+    const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(queryStr)}`);
+    const results = await response.json();
+    if (results.length > 0) {
+      const lat = parseFloat(results[0].lat);
+      const lon = parseFloat(results[0].lon);
+      const zoom = results[0].type === "house" || results[0].type === "building" ? 18 : 6;
+      map.setView([lat, lon], zoom);
+    } else {
+      alert("Location not found");
+    }
+  });
+
+  // Pixel size
+  const PIXEL_SIZE = 0.001; 
+
+  function snapCoord(value) {
+    return Math.floor(value / PIXEL_SIZE) * PIXEL_SIZE + PIXEL_SIZE/2;
+  }
+
+  
+  function drawPixel(lat, lng, color) {
+    const pixel = L.rectangle(
+      getPixelBounds(lat, lng),
+      { color: color, weight: 0, fillOpacity: 1 }
+    ).addTo(map);
+    drawnPixels[`${lat},${lng}`] = pixel;
+  }
+
+  function removePixel(lat, lng) {
+    const key = `${lat},${lng}`;
+    if (drawnPixels[key]) {
+      map.removeLayer(drawnPixels[key]);
+      delete drawnPixels[key];
+    }
+  }
+
+  function getPixelBounds(lat, lng) {
+    const size = PIXEL_SIZE / 2;
+    return [
+      [lat - size, lng - size],
+      [lat + size, lng + size]
+    ];
+  }
+
+  // when you click to place or erase the pixels
+  map.on('click', async (e) => {
+    const lat = snapCoord(e.latlng.lat);
+    const lng = snapCoord(e.latlng.lng);
+    const pixelRef = doc(collection(db, "pixels"), `${lat},${lng}`);
+
+    if (currentMode === "pencil") {
+      await setDoc(pixelRef, { lat, lng, color: currentColor, lastUpdated: Date.now() });
+    } else if (currentMode === "eraser") {
+      await deleteDoc(pixelRef);
+    }
+  });
+
+  const q = query(collection(db, "pixels"));
+  onSnapshot(q, (snapshot) => {
+    snapshot.docChanges().forEach((change) => {
+      const data = change.doc.data();
+      if (change.type === "added" || change.type === "modified") {
+        removePixel(data.lat, data.lng);
+        drawPixel(data.lat, data.lng, data.color);
+      }
+      if (change.type === "removed") {
+        removePixel(data.lat, data.lng);
+      }
+    });
+  });
+</script>
+
+</body>
+</html>
